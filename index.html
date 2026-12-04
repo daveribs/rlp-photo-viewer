@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RLP Photo Viewer</title>
+  <title>RLP &amp; RE/MAX Photo Viewer</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
   <style>
     :root {
@@ -15,8 +15,6 @@
       --muted: #9aa4b8;
       --accent: #3b82f6;
       --accent-hover: #2563eb;
-      --danger: #ef4444;
-      --success: #22c55e;
     }
 
     * { box-sizing: border-box; }
@@ -75,11 +73,15 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 0.6rem 0.85rem;
-      font-size: 0.95rem;
+      font-size: 0.92rem;
     }
 
-    input[type="text"] {
-      flex: 1 1 320px;
+    #listingInput {
+      flex: 1 1 300px;
+    }
+
+    #agencyInput {
+      width: 145px;
     }
 
     input[type="text"]:focus, select:focus {
@@ -330,21 +332,33 @@
     <div class="container">
       <div class="header-top">
         <div>
-          <h1>RLP Photo Viewer</h1>
-          <div class="subtitle">Paste a Royal LePage listing URL or 8-digit listing ID to load JumpListing photos</div>
+          <h1>RLP &amp; RE/MAX Photo Viewer</h1>
+          <div class="subtitle">Auto-detects Royal LePage or RE/MAX Québec URLs and listing IDs</div>
         </div>
       </div>
       <form id="loadForm" class="search-row">
         <input
           id="listingInput"
           type="text"
-          placeholder="e.g. 29184601 or https://www.royallepage.ca/fr/property/.../29184601/mls25735620/"
+          placeholder="Paste Royal LePage / RE/MAX URL or listing ID (e.g. 29184601 or 28385023)"
           autocomplete="off"
           required
         />
+        <select id="sourceSelect" title="Listing source">
+          <option value="auto" selected>Auto-detect</option>
+          <option value="rlp">Royal LePage</option>
+          <option value="remax">RE/MAX Québec</option>
+        </select>
+        <input
+          id="agencyInput"
+          type="text"
+          value="0139,0301"
+          placeholder="RE/MAX agency IDs"
+          title="Comma-separated 4-digit RE/MAX agency folder IDs to try (0139=Direct, 0301=Vision)"
+        />
         <select id="sizeSelect" title="Image size">
-          <option value="_lg" selected>Large (_lg.jpg)</option>
-          <option value="">Standard (.jpg)</option>
+          <option value="large" selected>Large / Full</option>
+          <option value="medium">Standard / Medium</option>
         </select>
         <button type="submit" class="primary" id="loadBtn">Load Photos</button>
       </form>
@@ -354,7 +368,7 @@
   <main>
     <div class="container">
       <div class="status-bar">
-        <div id="statusText" class="status-text">Enter a listing URL or 8-digit ID above.</div>
+        <div id="statusText" class="status-text">Enter a Royal LePage or RE/MAX URL or listing ID above.</div>
         <div class="actions">
           <button id="toggleViewBtn" disabled>Grid View</button>
           <button id="downloadAllBtn" disabled>Download All (ZIP)</button>
@@ -364,7 +378,7 @@
 
       <div id="emptyState" class="empty-state">
         <p style="margin: 0 0 0.5rem 0; font-size: 1rem; color: var(--text);">No listing loaded yet</p>
-        <p style="margin: 0;">Try pasting a Royal LePage URL or an 8-digit ID like <code>29184601</code>.</p>
+        <p style="margin: 0;">Supports Royal LePage (<code>29184601</code>) and RE/MAX Québec (<code>28385023</code>, <code>9782504</code>, <code>17324787</code>).</p>
       </div>
 
       <div id="carouselWrap" class="carousel-wrap hidden">
@@ -391,10 +405,21 @@
   <div id="toast" class="toast"></div>
 
   <script>
-    const MAX_INDEX = 80;
+    const RLP_MAX_INDEX = 80;
+    const REMAX_MAX_INDEX = 55;
     const MAX_CONSECUTIVE_MISSES = 3;
 
+    // 27 verified RE/MAX Quebec room codes + common Quebec MLS room codes
+    const REMAX_ROOM_CODES = [
+      "pri", "fac", "far", "aer", "ext", "cou", "pis", "bal", "gar", "sta", "vue", "vde",
+      "hal", "sal", "sam", "cui", "sdb", "s-e", "cac", "ccp", "sfm", "bur", "ran", "esc",
+      "mez", "div", "tse",
+      "sfa", "sde", "ssl", "sol", "ter", "pat", "lav", "s-l", "ent", "cor", "bou", "jar",
+      "lac", "aut", "pla", "cin", "gym", "ver", "ate", "cab", "foy"
+    ];
+
     let currentId = "";
+    let currentSource = "";
     let photos = [];
     let currentIndex = 0;
     let isGridView = false;
@@ -402,6 +427,8 @@
 
     const form = document.getElementById("loadForm");
     const listingInput = document.getElementById("listingInput");
+    const sourceSelect = document.getElementById("sourceSelect");
+    const agencyInput = document.getElementById("agencyInput");
     const sizeSelect = document.getElementById("sizeSelect");
     const statusText = document.getElementById("statusText");
     const emptyState = document.getElementById("emptyState");
@@ -425,24 +452,7 @@
       toastEl.textContent = msg;
       toastEl.classList.add("show");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 3200);
-    }
-
-    function extractListingId(raw) {
-      const trimmed = raw.trim();
-      if (/^\d{8}$/.test(trimmed)) return trimmed;
-      const rlpMatch = trimmed.match(/\/(\d{8})(?:\/|$|_)/);
-      if (rlpMatch) return rlpMatch[1];
-      const anyEight = trimmed.match(/\b(\d{8})\b/);
-      return anyEight ? anyEight[1] : null;
-    }
-
-    function buildPhotoUrl(id, index, suffix) {
-      const p1 = String(parseInt(id.slice(0, 2), 10));
-      const p2 = String(parseInt(id.slice(2, 4), 10));
-      const p3 = String(parseInt(id.slice(4, 6), 10));
-      const p4 = String(parseInt(id.slice(6, 8), 10));
-      return `https://rlp.jumplisting.com/photos/${p1}/${p2}/${p3}/${p4}/${id}_${index}${suffix}.jpg`;
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 3400);
     }
 
     function probeImage(url) {
@@ -454,12 +464,65 @@
       });
     }
 
-    async function loadListing(id, suffix) {
-      const token = ++scanToken;
-      currentId = id;
+    function parseInput(raw, forcedSource) {
+      const trimmed = raw.trim();
+      let source = forcedSource;
+      let detectedAgency = null;
+
+      if (source === "auto") {
+        if (/remax|remax-quebec|remax-direct|remaxvision/i.test(trimmed)) {
+          source = "remax";
+        } else if (/royallepage|jumplisting/i.test(trimmed)) {
+          source = "rlp";
+        } else if (/^\d{7}$/.test(trimmed)) {
+          source = "remax";
+        }
+      }
+
+      // Extract RE/MAX agency folder if present in media URL or known franchise domain
+      const mediaFolderMatch = trimmed.match(/media\.remax-quebec\.com\/img\/[^/]+\/(\d{4})\//i);
+      if (mediaFolderMatch) detectedAgency = mediaFolderMatch[1];
+      else if (/remax-direct\.com/i.test(trimmed)) detectedAgency = "0139";
+      else if (/remaxvision\.ca/i.test(trimmed)) detectedAgency = "0301";
+
+      // Extract listing ID
+      let id = null;
+      const rlpPathMatch = trimmed.match(/\/(\d{8})(?:\/mls|\/|$|_)/);
+      const remaxMediaMatch = trimmed.match(/\/m(\d{7,8})-/i);
+      const remaxUrlMatch = trimmed.match(/(?:[-/])(\d{7,8})(?:\/?$|\?)/);
+      const plainDigits = trimmed.match(/^\d{7,8}$/);
+
+      if (remaxMediaMatch) id = remaxMediaMatch[1];
+      else if (source === "rlp" && rlpPathMatch) id = rlpPathMatch[1];
+      else if (remaxUrlMatch) id = remaxUrlMatch[1];
+      else if (rlpPathMatch) id = rlpPathMatch[1];
+      else if (plainDigits) id = plainDigits[0];
+      else {
+        const anyId = trimmed.match(/\b(\d{7,8})\b/);
+        if (anyId) id = anyId[1];
+      }
+
+      return { id, source, detectedAgency };
+    }
+
+    function buildRlpUrl(id, index, sizeMode) {
+      const p1 = String(parseInt(id.slice(0, 2), 10));
+      const p2 = String(parseInt(id.slice(2, 4), 10));
+      const p3 = String(parseInt(id.slice(4, 6), 10));
+      const p4 = String(parseInt(id.slice(6, 8), 10));
+      const suffix = sizeMode === "large" ? "_lg" : "";
+      return `https://rlp.jumplisting.com/photos/${p1}/${p2}/${p3}/${p4}/${id}_${index}${suffix}.jpg`;
+    }
+
+    function buildRemaxUrl(agency, id, room, index, sizeMode) {
+      const preset = sizeMode === "large" ? "www_full" : "www_medium";
+      const seq = String(index).padStart(2, "0");
+      return `https://media.remax-quebec.com/img/${preset}/${agency}/m${id}-${room}${seq}-01.jpg`;
+    }
+
+    function resetViewerUI() {
       photos = [];
       currentIndex = 0;
-
       emptyState.classList.add("hidden");
       carouselWrap.classList.add("hidden");
       gridView.classList.add("hidden");
@@ -468,76 +531,188 @@
       toggleViewBtn.disabled = true;
       downloadAllBtn.disabled = true;
       copyCurlBtn.disabled = true;
+    }
 
-      const urlObj = new URL(window.location.href);
-      urlObj.searchParams.set("id", id);
-      window.history.replaceState({}, "", urlObj);
+    function addFoundPhoto(index, url, label) {
+      photos.push({ index, url, label });
+      const pos = photos.length - 1;
+      appendThumb(pos, url, label);
+      appendGridCard(pos, url, label);
+      if (photos.length === 1) {
+        updateViewVisibility();
+        selectPhoto(0);
+      } else {
+        updateCounter();
+      }
+    }
 
-      statusText.textContent = `Scanning listing ${id}...`;
+    function updateCounter() {
+      const item = photos[currentIndex];
+      const tag = item && item.label ? ` • ${item.label}` : "";
+      counterPill.textContent = `${currentIndex + 1} / ${photos.length}${tag}`;
+    }
 
+    async function scanRlp(id, sizeMode, token) {
+      currentSource = "rlp";
+      statusText.textContent = `Scanning Royal LePage listing ${id}...`;
       let consecutiveMisses = 0;
-      for (let i = 0; i <= MAX_INDEX; i++) {
-        if (token !== scanToken) return;
-        const url = buildPhotoUrl(id, i, suffix);
+
+      for (let i = 0; i <= RLP_MAX_INDEX; i++) {
+        if (token !== scanToken) return false;
+        const url = buildRlpUrl(id, i, sizeMode);
         const ok = await probeImage(url);
-        if (token !== scanToken) return;
+        if (token !== scanToken) return false;
 
         if (ok) {
           consecutiveMisses = 0;
-          photos.push({ index: i, url });
-          appendThumb(photos.length - 1, url, i);
-          appendGridCard(photos.length - 1, url, i);
-          if (photos.length === 1) {
-            updateViewVisibility();
-            selectPhoto(0);
-          } else {
-            counterPill.textContent = `${currentIndex + 1} / ${photos.length}`;
-          }
-          statusText.textContent = `Scanning listing ${id}... found ${photos.length} photo${photos.length === 1 ? "" : "s"}`;
+          addFoundPhoto(i, url, `#${i}`);
+          statusText.textContent = `Scanning Royal LePage ${id}... found ${photos.length} photo${photos.length === 1 ? "" : "s"}`;
         } else {
           consecutiveMisses++;
           if (i > 0 && consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
-          if (i === 0 && consecutiveMisses >= 1) {
-            // Index 0 missing: still check index 1 before giving up
-            continue;
-          }
+        }
+      }
+      return photos.length > 0;
+    }
+
+    async function findRemaxAgency(id, candidateAgencies, sizeMode, token) {
+      for (const agency of candidateAgencies) {
+        if (token !== scanToken) return null;
+        const probeCodes = ["pri", "fac", "aer", "ext", "sal", "cui"];
+        const results = await Promise.all(
+          probeCodes.map(async (code) => {
+            const url = buildRemaxUrl(agency, id, code, 1, sizeMode);
+            return (await probeImage(url)) ? { agency, code, url } : null;
+          })
+        );
+        const hit = results.find(Boolean);
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    async function scanRemax(id, sizeMode, detectedAgency, token) {
+      currentSource = "remax";
+      const userAgencies = agencyInput.value
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => /^\d{4}$/.test(s));
+
+      const candidates = [];
+      if (detectedAgency) candidates.push(detectedAgency);
+      for (const a of userAgencies) {
+        if (!candidates.includes(a)) candidates.push(a);
+      }
+      if (!candidates.length) candidates.push("0139", "0301");
+
+      statusText.textContent = `Detecting RE/MAX agency folder for MLS #${id} (${candidates.join(", ")})...`;
+      const firstHit = await findRemaxAgency(id, candidates, sizeMode, token);
+      if (token !== scanToken) return false;
+
+      if (!firstHit) {
+        statusText.textContent = `No RE/MAX photos found for #${id} in agency folder(s): ${candidates.join(", ")}.`;
+        return false;
+      }
+
+      const agency = firstHit.agency;
+      addFoundPhoto(1, firstHit.url, `#01 (${firstHit.code})`);
+      statusText.textContent = `Matched RE/MAX agency ${agency} for #${id}. Scanning rooms...`;
+
+      let consecutiveMisses = 0;
+      for (let i = 2; i <= REMAX_MAX_INDEX; i++) {
+        if (token !== scanToken) return false;
+
+        // Probe all room codes in parallel for index i
+        const results = await Promise.all(
+          REMAX_ROOM_CODES.map(async (code) => {
+            const url = buildRemaxUrl(agency, id, code, i, sizeMode);
+            return (await probeImage(url)) ? { code, url } : null;
+          })
+        );
+        if (token !== scanToken) return false;
+
+        const hit = results.find(Boolean);
+        if (hit) {
+          consecutiveMisses = 0;
+          const seq = String(i).padStart(2, "0");
+          addFoundPhoto(i, hit.url, `#${seq} (${hit.code})`);
+          statusText.textContent = `Scanning RE/MAX ${agency} / #${id}... found ${photos.length} photos (index ${seq})`;
+        } else {
+          consecutiveMisses++;
+          if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
+        }
+      }
+
+      return photos.length > 0;
+    }
+
+    async function loadListing(rawInput, forcedSource, sizeMode) {
+      const token = ++scanToken;
+      const { id, source, detectedAgency } = parseInput(rawInput, forcedSource);
+      if (!id) {
+        showToast("Could not find a 7- or 8-digit listing ID in that input.");
+        return;
+      }
+
+      currentId = id;
+      resetViewerUI();
+
+      const urlObj = new URL(window.location.href);
+      urlObj.searchParams.set("id", id);
+      if (source !== "auto") urlObj.searchParams.set("source", source);
+      else urlObj.searchParams.delete("source");
+      window.history.replaceState({}, "", urlObj);
+
+      let found = false;
+      if (source === "rlp") {
+        found = await scanRlp(id, sizeMode, token);
+      } else if (source === "remax") {
+        found = await scanRemax(id, sizeMode, detectedAgency, token);
+      } else {
+        // Auto-detect on bare 8-digit ID: try Royal LePage first, then RE/MAX
+        if (id.length === 8) {
+          found = await scanRlp(id, sizeMode, token);
+        }
+        if (!found && token === scanToken) {
+          found = await scanRemax(id, sizeMode, detectedAgency, token);
         }
       }
 
       if (token !== scanToken) return;
 
-      if (photos.length === 0) {
-        statusText.textContent = `No photos found for listing ${id} (${suffix || "standard"}).`;
+      if (!found) {
+        statusText.textContent = `No photos found for listing ${id}.`;
         emptyState.classList.remove("hidden");
       } else {
-        statusText.textContent = `Loaded ${photos.length} photo${photos.length === 1 ? "" : "s"} for listing ${id}.`;
+        const label = currentSource === "remax" ? "RE/MAX" : "Royal LePage";
+        statusText.textContent = `Loaded ${photos.length} ${label} photo${photos.length === 1 ? "" : "s"} for #${id}.`;
         toggleViewBtn.disabled = false;
         downloadAllBtn.disabled = false;
         copyCurlBtn.disabled = false;
       }
     }
 
-    function appendThumb(pos, url, photoIdx) {
+    function appendThumb(pos, url, label) {
       const div = document.createElement("div");
       div.className = "thumb";
       div.dataset.pos = pos;
-      div.title = `Photo #${photoIdx}`;
+      div.title = label;
       const img = document.createElement("img");
       img.src = url;
       img.loading = "lazy";
-      img.alt = `Thumbnail ${photoIdx}`;
+      img.alt = label;
       div.appendChild(img);
       div.addEventListener("click", () => selectPhoto(pos));
       thumbsEl.appendChild(div);
     }
 
-    function appendGridCard(pos, url, photoIdx) {
+    function appendGridCard(pos, url, label) {
       const card = document.createElement("div");
       card.className = "grid-card";
       const img = document.createElement("img");
       img.src = url;
       img.loading = "lazy";
-      img.alt = `Photo ${photoIdx}`;
+      img.alt = label;
       img.addEventListener("click", () => {
         isGridView = false;
         updateViewVisibility();
@@ -546,13 +721,13 @@
 
       const footer = document.createElement("div");
       footer.className = "grid-card-footer";
-      footer.innerHTML = `<span>#${photoIdx}</span>`;
+      footer.innerHTML = `<span>${label}</span>`;
 
       const dlBtn = document.createElement("button");
       dlBtn.textContent = "Download";
       dlBtn.style.padding = "0.3rem 0.6rem";
       dlBtn.style.fontSize = "0.8rem";
-      dlBtn.addEventListener("click", () => downloadSingle(url, `${currentId}_${photoIdx}.jpg`));
+      dlBtn.addEventListener("click", () => downloadSingle(url, `${currentId}_${String(pos + 1).padStart(2, "0")}.jpg`));
       footer.appendChild(dlBtn);
 
       card.appendChild(img);
@@ -565,7 +740,7 @@
       currentIndex = (pos + photos.length) % photos.length;
       const item = photos[currentIndex];
       mainImg.src = item.url;
-      counterPill.textContent = `${currentIndex + 1} / ${photos.length}`;
+      updateCounter();
       urlPreview.textContent = item.url;
 
       const thumbNodes = thumbsEl.querySelectorAll(".thumb");
@@ -674,12 +849,7 @@
 
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      const id = extractListingId(listingInput.value);
-      if (!id) {
-        showToast("Could not find an 8-digit listing ID in that input.");
-        return;
-      }
-      loadListing(id, sizeSelect.value);
+      loadListing(listingInput.value, sourceSelect.value, sizeSelect.value);
     });
 
     prevBtn.addEventListener("click", () => selectPhoto(currentIndex - 1));
@@ -691,7 +861,7 @@
 
     downloadOneBtn.addEventListener("click", () => {
       const item = photos[currentIndex];
-      if (item) downloadSingle(item.url, `${currentId}_${item.index}.jpg`);
+      if (item) downloadSingle(item.url, `${currentId}_${String(item.index).padStart(2, "0")}.jpg`);
     });
 
     openTabBtn.addEventListener("click", () => {
@@ -703,15 +873,22 @@
     copyCurlBtn.addEventListener("click", copyCurlScript);
 
     document.addEventListener("keydown", (e) => {
-      if (!photos.length || isGridView || document.activeElement === listingInput) return;
+      if (!photos.length || isGridView || document.activeElement === listingInput || document.activeElement === agencyInput) return;
       if (e.key === "ArrowLeft") selectPhoto(currentIndex - 1);
       if (e.key === "ArrowRight") selectPhoto(currentIndex + 1);
     });
 
-    const initialId = new URLSearchParams(window.location.search).get("id");
-    if (initialId && /^\d{8}$/.test(initialId)) {
+    const params = new URLSearchParams(window.location.search);
+    const initialId = params.get("id");
+    const initialSource = params.get("source") || "auto";
+    const initialAgency = params.get("agency");
+    if (initialAgency) agencyInput.value = initialAgency;
+    if (initialSource && ["auto", "rlp", "remax"].includes(initialSource)) {
+      sourceSelect.value = initialSource;
+    }
+    if (initialId && /^\d{7,8}$/.test(initialId)) {
       listingInput.value = initialId;
-      loadListing(initialId, sizeSelect.value);
+      loadListing(initialId, sourceSelect.value, sizeSelect.value);
     }
   </script>
 </body>
