@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RLP Photo Viewer</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #181c24;
+      --surface-2: #222834;
+      --border: #2e3646;
+      --text: #e6eaf2;
+      --muted: #9aa4b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --danger: #ef4444;
+      --success: #22c55e;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.25rem;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.75rem;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .search-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    input[type="text"], select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.6rem 0.85rem;
+      font-size: 0.95rem;
+    }
+
+    input[type="text"] {
+      flex: 1 1 320px;
+    }
+
+    input[type="text"]:focus, select:focus {
+      outline: 2px solid var(--accent);
+      border-color: transparent;
+    }
+
+    button {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.6rem 0.95rem;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button:hover:not(:disabled) {
+      background: #2b3344;
+      border-color: #414d63;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    main {
+      flex: 1;
+      padding: 1.25rem;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+      min-height: 2rem;
+    }
+
+    .status-text {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .carousel-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .stage {
+      position: relative;
+      background: #080a0d;
+      height: min(68vh, 640px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+
+    .stage img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .nav-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      background: rgba(15, 17, 21, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #fff;
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      font-size: 1.25rem;
+      display: grid;
+      place-items: center;
+      padding: 0;
+    }
+
+    .nav-btn:hover:not(:disabled) {
+      background: rgba(15, 17, 21, 0.92);
+    }
+
+    .nav-btn.prev { left: 12px; }
+    .nav-btn.next { right: 12px; }
+
+    .counter-pill {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 17, 21, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 0.3rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      color: #fff;
+    }
+
+    .stage-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.75rem 1rem;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .url-preview {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 520px;
+    }
+
+    .thumbs {
+      display: flex;
+      gap: 0.5rem;
+      padding: 0.75rem;
+      overflow-x: auto;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+    }
+
+    .thumb {
+      flex: 0 0 auto;
+      width: 92px;
+      height: 64px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 2px solid transparent;
+      cursor: pointer;
+      opacity: 0.65;
+      transition: opacity 0.15s, border-color 0.15s;
+      background: var(--surface);
+    }
+
+    .thumb:hover { opacity: 0.95; }
+    .thumb.active {
+      border-color: var(--accent);
+      opacity: 1;
+    }
+
+    .thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .grid-view {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .grid-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .grid-card img {
+      width: 100%;
+      height: 165px;
+      object-fit: cover;
+      cursor: pointer;
+      display: block;
+    }
+
+    .grid-card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.5rem 0.65rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 4rem 1.5rem;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 1.25rem;
+      right: 1.25rem;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.7rem 1rem;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      max-width: 380px;
+      z-index: 50;
+    }
+
+    .toast.show { opacity: 1; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <div class="header-top">
+        <div>
+          <h1>RLP Photo Viewer</h1>
+          <div class="subtitle">Paste a Royal LePage listing URL or 8-digit listing ID to load JumpListing photos</div>
+        </div>
+      </div>
+      <form id="loadForm" class="search-row">
+        <input
+          id="listingInput"
+          type="text"
+          placeholder="e.g. 29184601 or https://www.royallepage.ca/fr/property/.../29184601/mls25735620/"
+          autocomplete="off"
+          required
+        />
+        <select id="sizeSelect" title="Image size">
+          <option value="_lg" selected>Large (_lg.jpg)</option>
+          <option value="">Standard (.jpg)</option>
+        </select>
+        <button type="submit" class="primary" id="loadBtn">Load Photos</button>
+      </form>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <div class="status-bar">
+        <div id="statusText" class="status-text">Enter a listing URL or 8-digit ID above.</div>
+        <div class="actions">
+          <button id="toggleViewBtn" disabled>Grid View</button>
+          <button id="downloadAllBtn" disabled>Download All (ZIP)</button>
+          <button id="copyCurlBtn" disabled title="Copies a bash curl script to download all photos locally">Copy curl Script</button>
+        </div>
+      </div>
+
+      <div id="emptyState" class="empty-state">
+        <p style="margin: 0 0 0.5rem 0; font-size: 1rem; color: var(--text);">No listing loaded yet</p>
+        <p style="margin: 0;">Try pasting a Royal LePage URL or an 8-digit ID like <code>29184601</code>.</p>
+      </div>
+
+      <div id="carouselWrap" class="carousel-wrap hidden">
+        <div class="stage">
+          <button class="nav-btn prev" id="prevBtn" aria-label="Previous photo">&#8249;</button>
+          <img id="mainImg" alt="Listing photo" />
+          <button class="nav-btn next" id="nextBtn" aria-label="Next photo">&#8250;</button>
+          <div class="counter-pill" id="counterPill">0 / 0</div>
+        </div>
+        <div class="stage-toolbar">
+          <div class="url-preview" id="urlPreview"></div>
+          <div class="actions">
+            <button id="openTabBtn">Open Full Size</button>
+            <button id="downloadOneBtn" class="primary">Download Image</button>
+          </div>
+        </div>
+        <div class="thumbs" id="thumbs"></div>
+      </div>
+
+      <div id="gridView" class="grid-view hidden"></div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const MAX_INDEX = 80;
+    const MAX_CONSECUTIVE_MISSES = 3;
+
+    let currentId = "";
+    let photos = [];
+    let currentIndex = 0;
+    let isGridView = false;
+    let scanToken = 0;
+
+    const form = document.getElementById("loadForm");
+    const listingInput = document.getElementById("listingInput");
+    const sizeSelect = document.getElementById("sizeSelect");
+    const statusText = document.getElementById("statusText");
+    const emptyState = document.getElementById("emptyState");
+    const carouselWrap = document.getElementById("carouselWrap");
+    const gridView = document.getElementById("gridView");
+    const mainImg = document.getElementById("mainImg");
+    const counterPill = document.getElementById("counterPill");
+    const urlPreview = document.getElementById("urlPreview");
+    const thumbsEl = document.getElementById("thumbs");
+    const prevBtn = document.getElementById("prevBtn");
+    const nextBtn = document.getElementById("nextBtn");
+    const toggleViewBtn = document.getElementById("toggleViewBtn");
+    const downloadAllBtn = document.getElementById("downloadAllBtn");
+    const copyCurlBtn = document.getElementById("copyCurlBtn");
+    const downloadOneBtn = document.getElementById("downloadOneBtn");
+    const openTabBtn = document.getElementById("openTabBtn");
+    const toastEl = document.getElementById("toast");
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 3200);
+    }
+
+    function extractListingId(raw) {
+      const trimmed = raw.trim();
+      if (/^\d{8}$/.test(trimmed)) return trimmed;
+      const rlpMatch = trimmed.match(/\/(\d{8})(?:\/|$|_)/);
+      if (rlpMatch) return rlpMatch[1];
+      const anyEight = trimmed.match(/\b(\d{8})\b/);
+      return anyEight ? anyEight[1] : null;
+    }
+
+    function buildPhotoUrl(id, index, suffix) {
+      const p1 = String(parseInt(id.slice(0, 2), 10));
+      const p2 = String(parseInt(id.slice(2, 4), 10));
+      const p3 = String(parseInt(id.slice(4, 6), 10));
+      const p4 = String(parseInt(id.slice(6, 8), 10));
+      return `https://rlp.jumplisting.com/photos/${p1}/${p2}/${p3}/${p4}/${id}_${index}${suffix}.jpg`;
+    }
+
+    function probeImage(url) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(true);
+        img.onerror = () => resolve(false);
+        img.src = url;
+      });
+    }
+
+    async function loadListing(id, suffix) {
+      const token = ++scanToken;
+      currentId = id;
+      photos = [];
+      currentIndex = 0;
+
+      emptyState.classList.add("hidden");
+      carouselWrap.classList.add("hidden");
+      gridView.classList.add("hidden");
+      thumbsEl.innerHTML = "";
+      gridView.innerHTML = "";
+      toggleViewBtn.disabled = true;
+      downloadAllBtn.disabled = true;
+      copyCurlBtn.disabled = true;
+
+      const urlObj = new URL(window.location.href);
+      urlObj.searchParams.set("id", id);
+      window.history.replaceState({}, "", urlObj);
+
+      statusText.textContent = `Scanning listing ${id}...`;
+
+      let consecutiveMisses = 0;
+      for (let i = 0; i <= MAX_INDEX; i++) {
+        if (token !== scanToken) return;
+        const url = buildPhotoUrl(id, i, suffix);
+        const ok = await probeImage(url);
+        if (token !== scanToken) return;
+
+        if (ok) {
+          consecutiveMisses = 0;
+          photos.push({ index: i, url });
+          appendThumb(photos.length - 1, url, i);
+          appendGridCard(photos.length - 1, url, i);
+          if (photos.length === 1) {
+            updateViewVisibility();
+            selectPhoto(0);
+          } else {
+            counterPill.textContent = `${currentIndex + 1} / ${photos.length}`;
+          }
+          statusText.textContent = `Scanning listing ${id}... found ${photos.length} photo${photos.length === 1 ? "" : "s"}`;
+        } else {
+          consecutiveMisses++;
+          if (i > 0 && consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
+          if (i === 0 && consecutiveMisses >= 1) {
+            // Index 0 missing: still check index 1 before giving up
+            continue;
+          }
+        }
+      }
+
+      if (token !== scanToken) return;
+
+      if (photos.length === 0) {
+        statusText.textContent = `No photos found for listing ${id} (${suffix || "standard"}).`;
+        emptyState.classList.remove("hidden");
+      } else {
+        statusText.textContent = `Loaded ${photos.length} photo${photos.length === 1 ? "" : "s"} for listing ${id}.`;
+        toggleViewBtn.disabled = false;
+        downloadAllBtn.disabled = false;
+        copyCurlBtn.disabled = false;
+      }
+    }
+
+    function appendThumb(pos, url, photoIdx) {
+      const div = document.createElement("div");
+      div.className = "thumb";
+      div.dataset.pos = pos;
+      div.title = `Photo #${photoIdx}`;
+      const img = document.createElement("img");
+      img.src = url;
+      img.loading = "lazy";
+      img.alt = `Thumbnail ${photoIdx}`;
+      div.appendChild(img);
+      div.addEventListener("click", () => selectPhoto(pos));
+      thumbsEl.appendChild(div);
+    }
+
+    function appendGridCard(pos, url, photoIdx) {
+      const card = document.createElement("div");
+      card.className = "grid-card";
+      const img = document.createElement("img");
+      img.src = url;
+      img.loading = "lazy";
+      img.alt = `Photo ${photoIdx}`;
+      img.addEventListener("click", () => {
+        isGridView = false;
+        updateViewVisibility();
+        selectPhoto(pos);
+      });
+
+      const footer = document.createElement("div");
+      footer.className = "grid-card-footer";
+      footer.innerHTML = `<span>#${photoIdx}</span>`;
+
+      const dlBtn = document.createElement("button");
+      dlBtn.textContent = "Download";
+      dlBtn.style.padding = "0.3rem 0.6rem";
+      dlBtn.style.fontSize = "0.8rem";
+      dlBtn.addEventListener("click", () => downloadSingle(url, `${currentId}_${photoIdx}.jpg`));
+      footer.appendChild(dlBtn);
+
+      card.appendChild(img);
+      card.appendChild(footer);
+      gridView.appendChild(card);
+    }
+
+    function selectPhoto(pos) {
+      if (!photos.length) return;
+      currentIndex = (pos + photos.length) % photos.length;
+      const item = photos[currentIndex];
+      mainImg.src = item.url;
+      counterPill.textContent = `${currentIndex + 1} / ${photos.length}`;
+      urlPreview.textContent = item.url;
+
+      const thumbNodes = thumbsEl.querySelectorAll(".thumb");
+      thumbNodes.forEach((node, idx) => {
+        node.classList.toggle("active", idx === currentIndex);
+      });
+      const activeThumb = thumbNodes[currentIndex];
+      if (activeThumb) {
+        activeThumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      }
+    }
+
+    function updateViewVisibility() {
+      if (isGridView) {
+        carouselWrap.classList.add("hidden");
+        gridView.classList.remove("hidden");
+        toggleViewBtn.textContent = "Carousel View";
+      } else {
+        gridView.classList.add("hidden");
+        carouselWrap.classList.remove("hidden");
+        toggleViewBtn.textContent = "Grid View";
+      }
+    }
+
+    async function downloadSingle(url, filename) {
+      try {
+        const res = await fetch(url, { mode: "cors" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+      } catch (err) {
+        window.open(url, "_blank", "noopener");
+        showToast("Browser CORS blocked direct download — opened full image in a new tab.");
+      }
+    }
+
+    async function downloadAllZip() {
+      if (!photos.length) return;
+      if (typeof JSZip === "undefined") {
+        showToast("JSZip is still loading, try again in a second.");
+        return;
+      }
+
+      downloadAllBtn.disabled = true;
+      const origText = downloadAllBtn.textContent;
+      downloadAllBtn.textContent = "Zipping 0%...";
+
+      try {
+        const zip = new JSZip();
+        let fetched = 0;
+
+        for (const item of photos) {
+          const res = await fetch(item.url, { mode: "cors" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const padded = String(item.index).padStart(2, "0");
+          zip.file(`${currentId}_${padded}.jpg`, blob);
+          fetched++;
+          const pct = Math.round((fetched / photos.length) * 100);
+          downloadAllBtn.textContent = `Zipping ${pct}%...`;
+        }
+
+        const content = await zip.generateAsync({ type: "blob" });
+        const blobUrl = URL.createObjectURL(content);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = `${currentId}_photos.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+        showToast(`Downloaded ${photos.length} photos as ${currentId}_photos.zip`);
+      } catch (err) {
+        await copyCurlScript();
+        showToast("CDN blocked browser ZIP (CORS). Copied a curl download script to your clipboard instead!");
+      } finally {
+        downloadAllBtn.textContent = origText;
+        downloadAllBtn.disabled = false;
+      }
+    }
+
+    async function copyCurlScript() {
+      if (!photos.length) return;
+      const lines = [
+        `mkdir -p "${currentId}_photos" && cd "${currentId}_photos"`,
+        ...photos.map((p) => {
+          const padded = String(p.index).padStart(2, "0");
+          return `curl -sL "${p.url}" -o "${currentId}_${padded}.jpg"`;
+        }),
+      ];
+      const script = lines.join("\n");
+      try {
+        await navigator.clipboard.writeText(script);
+        showToast(`Copied curl script for ${photos.length} photos to clipboard.`);
+      } catch {
+        prompt("Copy this curl script:", script);
+      }
+    }
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const id = extractListingId(listingInput.value);
+      if (!id) {
+        showToast("Could not find an 8-digit listing ID in that input.");
+        return;
+      }
+      loadListing(id, sizeSelect.value);
+    });
+
+    prevBtn.addEventListener("click", () => selectPhoto(currentIndex - 1));
+    nextBtn.addEventListener("click", () => selectPhoto(currentIndex + 1));
+    toggleViewBtn.addEventListener("click", () => {
+      isGridView = !isGridView;
+      updateViewVisibility();
+    });
+
+    downloadOneBtn.addEventListener("click", () => {
+      const item = photos[currentIndex];
+      if (item) downloadSingle(item.url, `${currentId}_${item.index}.jpg`);
+    });
+
+    openTabBtn.addEventListener("click", () => {
+      const item = photos[currentIndex];
+      if (item) window.open(item.url, "_blank", "noopener");
+    });
+
+    downloadAllBtn.addEventListener("click", downloadAllZip);
+    copyCurlBtn.addEventListener("click", copyCurlScript);
+
+    document.addEventListener("keydown", (e) => {
+      if (!photos.length || isGridView || document.activeElement === listingInput) return;
+      if (e.key === "ArrowLeft") selectPhoto(currentIndex - 1);
+      if (e.key === "ArrowRight") selectPhoto(currentIndex + 1);
+    });
+
+    const initialId = new URLSearchParams(window.location.search).get("id");
+    if (initialId && /^\d{8}$/.test(initialId)) {
+      listingInput.value = initialId;
+      loadListing(initialId, sizeSelect.value);
+    }
+  </script>
+</body>
+</html>
