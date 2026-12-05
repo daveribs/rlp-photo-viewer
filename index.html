@@ -77,11 +77,11 @@
     }
 
     #listingInput {
-      flex: 1 1 300px;
+      flex: 1 1 320px;
     }
 
     #agencyInput {
-      width: 145px;
+      width: 135px;
     }
 
     input[type="text"]:focus, select:focus {
@@ -89,19 +89,23 @@
       border-color: transparent;
     }
 
-    button {
+    button, a.btn-link {
       background: var(--surface-2);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 0.6rem 0.95rem;
-      font-size: 0.9rem;
+      padding: 0.55rem 0.9rem;
+      font-size: 0.88rem;
       font-weight: 500;
       cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
       transition: background 0.15s, border-color 0.15s;
     }
 
-    button:hover:not(:disabled) {
+    button:hover:not(:disabled), a.btn-link:hover {
       background: #2b3344;
       border-color: #414d63;
     }
@@ -125,6 +129,44 @@
     main {
       flex: 1;
       padding: 1.25rem;
+    }
+
+    .address-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.9rem 1rem;
+      margin-bottom: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+
+    .address-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .address-label {
+      font-size: 0.82rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .address-value {
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .search-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
     }
 
     .status-bar {
@@ -298,7 +340,7 @@
 
     .empty-state {
       text-align: center;
-      padding: 4rem 1.5rem;
+      padding: 3.5rem 1.5rem;
       color: var(--muted);
       background: var(--surface);
       border: 1px dashed var(--border);
@@ -332,15 +374,15 @@
     <div class="container">
       <div class="header-top">
         <div>
-          <h1>RLP &amp; RE/MAX Photo Viewer</h1>
-          <div class="subtitle">Auto-detects Royal LePage or RE/MAX Québec (via Nuxt JSONP payload.js + CDN fallback)</div>
+          <h1>House Photo Finder</h1>
+          <div class="subtitle">Pulls archived Royal LePage / RE/MAX photos and launches Facebook &amp; Google searches from any address or URL</div>
         </div>
       </div>
       <form id="loadForm" class="search-row">
         <input
           id="listingInput"
           type="text"
-          placeholder="Paste Royal LePage / RE/MAX URL or listing ID (e.g. 29184601 or remax-quebec.com URL)"
+          placeholder="Paste RLP ID, listing URL, or street address (e.g. 22 Rue Claude, Gatineau)"
           autocomplete="off"
           required
         />
@@ -348,6 +390,7 @@
           <option value="auto" selected>Auto-detect</option>
           <option value="rlp">Royal LePage</option>
           <option value="remax">RE/MAX Québec</option>
+          <option value="address">Address Only</option>
         </select>
         <input
           id="agencyInput"
@@ -360,15 +403,25 @@
           <option value="large" selected>Large / Full</option>
           <option value="medium">Standard / Medium</option>
         </select>
-        <button type="submit" class="primary" id="loadBtn">Load Photos</button>
+        <button type="submit" class="primary" id="loadBtn">Search / Load</button>
       </form>
     </div>
   </header>
 
   <main>
     <div class="container">
+      <div id="addressPanel" class="address-panel hidden">
+        <div class="address-header">
+          <div>
+            <div class="address-label">Detected Address</div>
+            <div id="addressValue" class="address-value"></div>
+          </div>
+        </div>
+        <div id="searchLinks" class="search-links"></div>
+      </div>
+
       <div class="status-bar">
-        <div id="statusText" class="status-text">Enter a Royal LePage or RE/MAX URL or listing ID above.</div>
+        <div id="statusText" class="status-text">Enter a Royal LePage ID, listing URL, or street address above.</div>
         <div class="actions">
           <button id="toggleViewBtn" disabled>Grid View</button>
           <button id="downloadAllBtn" disabled>Download All (ZIP)</button>
@@ -377,8 +430,8 @@
       </div>
 
       <div id="emptyState" class="empty-state">
-        <p style="margin: 0 0 0.5rem 0; font-size: 1rem; color: var(--text);">No listing loaded yet</p>
-        <p style="margin: 0;">Paste a full <code>remax-quebec.com</code> URL to load its <code>payload.js</code> instantly, or a Royal LePage URL / ID.</p>
+        <p style="margin: 0 0 0.5rem 0; font-size: 1rem; color: var(--text);">No photos loaded yet</p>
+        <p style="margin: 0;">Try a Royal LePage ID (<code>29184601</code>), a listing URL, or an address like <code>22 Rue Claude, Gatineau</code>.</p>
       </div>
 
       <div id="carouselWrap" class="carousel-wrap hidden">
@@ -429,6 +482,9 @@
     const sourceSelect = document.getElementById("sourceSelect");
     const agencyInput = document.getElementById("agencyInput");
     const sizeSelect = document.getElementById("sizeSelect");
+    const addressPanel = document.getElementById("addressPanel");
+    const addressValue = document.getElementById("addressValue");
+    const searchLinks = document.getElementById("searchLinks");
     const statusText = document.getElementById("statusText");
     const emptyState = document.getElementById("emptyState");
     const carouselWrap = document.getElementById("carouselWrap");
@@ -463,6 +519,133 @@
       });
     }
 
+    function titleCase(str) {
+      return str
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(" ");
+    }
+
+    function extractAddressFromInput(raw) {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+
+      // Pure numeric ID -> no address
+      if (/^\d{7,8}$/.test(trimmed)) return null;
+
+      // URL parsing
+      if (/^https?:\/\//i.test(trimmed)) {
+        try {
+          const u = new URL(trimmed);
+          const host = u.hostname.toLowerCase();
+          const parts = u.pathname.split("/").filter(Boolean);
+
+          // Royal LePage: /fr/property/quebec/gatineau-gatineau/22-rue-claude/29184601/mls25735620/
+          if (host.includes("royallepage.ca")) {
+            const propIdx = parts.indexOf("property");
+            if (propIdx !== -1 && parts.length >= propIdx + 4) {
+              const cityRaw = parts[propIdx + 2].split("-")[0];
+              const streetRaw = parts[propIdx + 3].replace(/-/g, " ");
+              return titleCase(`${streetRaw}, ${cityRaw}`);
+            }
+          }
+
+          // RE/MAX Quebec: /fr/proprietes/maison-a-vendre-outaouais/1-rue-claude-gatineau-gatineau-mont-luc-28385023
+          if (host.includes("remax-quebec.com")) {
+            const slug = parts[parts.length - 1] === "payload.js" ? parts[parts.length - 2] : parts[parts.length - 1];
+            if (slug) {
+              const cleaned = slug.replace(/-\d{7,8}$/, "").replace(/-/g, " ");
+              return titleCase(cleaned);
+            }
+          }
+
+          // RE/MAX Direct / Vision: /fr/nos-proprietes/gatineau-gatineau/135-rue-de-morency/9782504
+          if (host.includes("remax-direct.com") || host.includes("remaxvision.ca")) {
+            const idx = parts.findIndex((p) => p.includes("proprietes"));
+            if (idx !== -1 && parts.length >= idx + 3) {
+              const cityRaw = parts[idx + 1].split("-")[0];
+              const streetRaw = parts[idx + 2].replace(/-/g, " ");
+              return titleCase(`${streetRaw}, ${cityRaw}`);
+            }
+          }
+
+          // Generic fallback: look for a path segment starting with a street number
+          const streetSeg = parts.find((p) => /^\d+[a-z]?-[a-z]/i.test(p));
+          if (streetSeg) {
+            return titleCase(streetSeg.replace(/-\d{6,}$/, "").replace(/-/g, " "));
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      }
+
+      // Raw text address
+      return trimmed;
+    }
+
+    function renderAddressPanel(address, rawUrl) {
+      if (!address) {
+        addressPanel.classList.add("hidden");
+        searchLinks.innerHTML = "";
+        return;
+      }
+
+      addressValue.textContent = address;
+      const q = encodeURIComponent(address);
+      const exactQ = encodeURIComponent(`"${address}"`);
+
+      const links = [
+        {
+          label: "Facebook Posts",
+          href: `https://www.facebook.com/search/posts/?q=${q}`,
+          title: "Search Facebook posts directly (uses your logged-in FB session)"
+        },
+        {
+          label: "FB Marketplace",
+          href: `https://www.facebook.com/marketplace/search/?query=${q}`,
+          title: "Search Facebook Marketplace"
+        },
+        {
+          label: "Google → Facebook",
+          href: `https://www.google.com/search?q=site:facebook.com+${exactQ}`,
+          title: "Find Facebook posts indexed by Google"
+        },
+        {
+          label: "Google Images",
+          href: `https://www.google.com/search?tbm=isch&q=${q}`,
+          title: "Search Google Images for this address"
+        },
+        {
+          label: "Find Royal LePage ID",
+          href: `https://www.google.com/search?q=site:royallepage.ca+${exactQ}`,
+          title: "Search Google for a Royal LePage mirror to grab its 8-digit RLP ID"
+        }
+      ];
+
+      if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+        links.push({
+          label: "Wayback Machine",
+          href: `https://web.archive.org/web/*/${rawUrl}`,
+          title: "Check Internet Archive snapshots for this URL"
+        });
+      }
+
+      searchLinks.innerHTML = "";
+      for (const item of links) {
+        const a = document.createElement("a");
+        a.className = "btn-link";
+        a.href = item.href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.title = item.title;
+        a.textContent = item.label;
+        searchLinks.appendChild(a);
+      }
+      addressPanel.classList.remove("hidden");
+    }
+
     function extractRemaxPayloadUrl(raw) {
       const trimmed = raw.trim();
       if (/remax-quebec\.com\/resources\/static\/prod\/.*\/payload\.js/i.test(trimmed)) {
@@ -476,9 +659,7 @@
             return `https://www.remax-quebec.com/resources/static/prod${cleanPath}/payload.js`;
           }
         }
-      } catch {
-        // Not a full URL
-      }
+      } catch {}
       return null;
     }
 
@@ -486,10 +667,7 @@
       return new Promise((resolve, reject) => {
         const script = document.createElement("script");
         let settled = false;
-
-        const cleanup = () => {
-          script.remove();
-        };
+        const cleanup = () => script.remove();
 
         const timer = setTimeout(() => {
           if (!settled) {
@@ -527,6 +705,11 @@
       let source = forcedSource;
       let detectedAgency = null;
       const payloadUrl = extractRemaxPayloadUrl(trimmed);
+      const address = extractAddressFromInput(trimmed);
+
+      if (source === "address") {
+        return { id: null, source: "address", detectedAgency: null, payloadUrl: null, address };
+      }
 
       if (source === "auto") {
         if (payloadUrl || /remax|remax-quebec|remax-direct|remaxvision/i.test(trimmed)) {
@@ -535,6 +718,8 @@
           source = "rlp";
         } else if (/^\d{7}$/.test(trimmed)) {
           source = "remax";
+        } else if (!/^\d{8}$/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+          source = "address";
         }
       }
 
@@ -554,12 +739,8 @@
       else if (remaxUrlMatch) id = remaxUrlMatch[1];
       else if (rlpPathMatch) id = rlpPathMatch[1];
       else if (plainDigits) id = plainDigits[0];
-      else {
-        const anyId = trimmed.match(/\b(\d{7,8})\b/);
-        if (anyId) id = anyId[1];
-      }
 
-      return { id, source, detectedAgency, payloadUrl };
+      return { id, source, detectedAgency, payloadUrl, address };
     }
 
     function buildRlpUrl(id, index, sizeMode) {
@@ -646,8 +827,10 @@
       if (!list.length) return false;
 
       if (prop.no_inscription) currentId = String(prop.no_inscription);
+      if (prop.address && prop.address.display && prop.address.display.fr) {
+        renderAddressPanel(prop.address.display.fr, listingInput.value.trim());
+      }
 
-      // Verify whether www_full works on the first photo, otherwise use www_medium
       let preset = sizeMode === "large" ? "www_full" : "www_medium";
       if (preset === "www_full") {
         const testUrl = `https://media.remax-quebec.com/img/www_full/${list[0].url}`;
@@ -710,10 +893,7 @@
         }
       }
 
-      if (!firstHit) {
-        statusText.textContent = `No RE/MAX photos found for #${id} in agency folder(s): ${candidates.join(", ")}.`;
-        return false;
-      }
+      if (!firstHit) return false;
 
       const agency = firstHit.agency;
       addFoundPhoto(1, firstHit.url, `#01 (${firstHit.code})`);
@@ -748,9 +928,24 @@
 
     async function loadListing(rawInput, forcedSource, sizeMode) {
       const token = ++scanToken;
-      const { id, source, detectedAgency, payloadUrl } = parseInput(rawInput, forcedSource);
+      const { id, source, detectedAgency, payloadUrl, address } = parseInput(rawInput, forcedSource);
+      renderAddressPanel(address, rawInput.trim());
+
+      if (source === "address") {
+        resetViewerUI();
+        statusText.textContent = `Address ready — use the Facebook or Google links above to search for "${address}".`;
+        emptyState.classList.remove("hidden");
+        return;
+      }
+
       if (!id && !payloadUrl) {
-        showToast("Could not find a valid listing URL or 7–8 digit ID.");
+        if (address) {
+          resetViewerUI();
+          statusText.textContent = `No RLP/REMAX ID found — use the Facebook or Google links above for "${address}".`;
+          emptyState.classList.remove("hidden");
+        } else {
+          showToast("Enter a listing ID, URL, or street address.");
+        }
         return;
       }
 
@@ -764,7 +959,7 @@
         if (payloadUrl) {
           try {
             found = await scanRemaxFromPayload(payloadUrl, sizeMode, token);
-          } catch (err) {
+          } catch {
             statusText.textContent = `payload.js unavailable, falling back to CDN probe...`;
           }
         }
@@ -783,7 +978,9 @@
       if (token !== scanToken) return;
 
       if (!found) {
-        statusText.textContent = `No photos found for listing ${currentId}.`;
+        statusText.textContent = address
+          ? `No direct CDN photos found for #${currentId} — try the Facebook / Google links above.`
+          : `No photos found for listing ${currentId}.`;
         emptyState.classList.remove("hidden");
       } else {
         const label = currentSource === "remax" ? "RE/MAX" : "Royal LePage";
@@ -880,7 +1077,7 @@
         a.click();
         a.remove();
         URL.revokeObjectURL(blobUrl);
-      } catch (err) {
+      } catch {
         window.open(url, "_blank", "noopener");
         showToast("Browser CORS blocked direct download — opened full image in a new tab.");
       }
@@ -922,7 +1119,7 @@
         a.remove();
         URL.revokeObjectURL(blobUrl);
         showToast(`Downloaded ${photos.length} photos as ${currentId}_photos.zip`);
-      } catch (err) {
+      } catch {
         await copyCurlScript();
         showToast("CDN blocked browser ZIP (CORS). Copied a curl download script to your clipboard instead!");
       } finally {
@@ -981,20 +1178,16 @@
     });
 
     const params = new URLSearchParams(window.location.search);
-    const initialUrl = params.get("url");
-    const initialId = params.get("id");
+    const initialQ = params.get("q") || params.get("url") || params.get("id");
     const initialSource = params.get("source") || "auto";
     const initialAgency = params.get("agency");
     if (initialAgency) agencyInput.value = initialAgency;
-    if (initialSource && ["auto", "rlp", "remax"].includes(initialSource)) {
+    if (initialSource && ["auto", "rlp", "remax", "address"].includes(initialSource)) {
       sourceSelect.value = initialSource;
     }
-    if (initialUrl) {
-      listingInput.value = initialUrl;
-      loadListing(initialUrl, sourceSelect.value, sizeSelect.value);
-    } else if (initialId && /^\d{7,8}$/.test(initialId)) {
-      listingInput.value = initialId;
-      loadListing(initialId, sourceSelect.value, sizeSelect.value);
+    if (initialQ) {
+      listingInput.value = initialQ;
+      loadListing(initialQ, sourceSelect.value, sizeSelect.value);
     }
   </script>
 </body>
