@@ -809,17 +809,23 @@
       return `https://media.remax-quebec.com/img/${preset}/${agency}/m${id}-${room}${seq}-01.jpg`;
     }
 
-    // Probes every known room code for one photo index.
-    // Returns the first hit { code, url }, or null if no code produced an image.
-    async function probeIndexSlot(agency, id, index, preset, token) {
+    // Probes every known room code for a range of indices in parallel.
+    // Returns [{ index, code, url }] for the first hit per index.
+    async function probeIndexSlots(agency, id, indices, preset, token) {
       const results = await Promise.all(
-        REMAX_ROOM_CODES.map(async (code) => {
-          const url = buildRemaxUrl(agency, id, code, index, preset);
-          return (await probeRemaxImage(url)) ? { code, url } : null;
+        indices.map(async (index) => {
+          const seq = String(index).padStart(2, "0");
+          const probes = await Promise.all(
+            REMAX_ROOM_CODES.map(async (code) => {
+              const url = buildRemaxUrl(agency, id, code, index, preset);
+              return (await probeRemaxImage(url)) ? { code, url, index } : null;
+            })
+          );
+          return probes.find(Boolean);
         })
       );
       if (token !== scanToken) return undefined;
-      return results.find(Boolean) || null;
+      return results; // array of hits or nulls, same order as indices
     }
 
     function resetViewerUI() {
@@ -854,27 +860,40 @@
       counterPill.textContent = `${currentIndex + 1} / ${photos.length}${tag}`;
     }
 
+    // How many photo indices to probe concurrently
+    const RLP_PROBE_BATCH = 8;
+
     async function scanRlp(id, sizeMode, token) {
       currentSource = "rlp";
       statusText.textContent = `Scanning Royal LePage listing ${id}...`;
       let consecutiveMisses = 0;
 
-      for (let i = 0; i <= MAX_INDEX_LIMIT; i++) {
+      for (let base = 0; base <= MAX_INDEX_LIMIT; base += RLP_PROBE_BATCH) {
         if (token !== scanToken) return false;
         if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
 
-        const url = buildRlpUrl(id, i, sizeMode);
-        const ok = await probeImage(url);
+        const indices = [];
+        for (let i = base; i < Math.min(base + RLP_PROBE_BATCH, MAX_INDEX_LIMIT + 1); i++) {
+          indices.push(i);
+        }
+
+        const results = await Promise.all(
+          indices.map(async (i) => {
+            const url = buildRlpUrl(id, i, sizeMode);
+            return (await probeImage(url)) ? { index: i, url } : null;
+          })
+        );
         if (token !== scanToken) return false;
 
-        if (ok) {
-          consecutiveMisses = 0;
-          addFoundPhoto(i, url, `#${i}`);
-          statusText.textContent = `Scanning Royal LePage ${id}... found ${photos.length} photo${photos.length === 1 ? "" : "s"}`;
-        } else {
-          // One index where no image was found; keep going until MAX_CONSECUTIVE_MISSES
-          consecutiveMisses++;
+        for (const hit of results) {
+          if (hit) {
+            consecutiveMisses = 0;
+            addFoundPhoto(hit.index, hit.url, `#${hit.index}`);
+          } else {
+            consecutiveMisses++;
+          }
         }
+        statusText.textContent = `Scanning Royal LePage ${id}... found ${photos.length} photo${photos.length === 1 ? "" : "s"}`;
       }
       return photos.length > 0;
     }
@@ -969,23 +988,34 @@
       addFoundPhoto(1, firstHit.url, `#01 (${firstHit.code})`);
       statusText.textContent = `Matched RE/MAX agency ${agency} (${activePreset}). Scanning rooms...`;
 
+      // How many photo indices to probe concurrently
+      const REMAX_INDEX_BATCH = 4;
       let consecutiveMisses = 0;
-      for (let i = 2; i <= MAX_INDEX_LIMIT; i++) {
+
+      for (let base = 2; base <= MAX_INDEX_LIMIT; base += REMAX_INDEX_BATCH) {
         if (token !== scanToken) return false;
         if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
 
-        const hit = await probeIndexSlot(agency, id, i, activePreset, token);
+        const indices = [];
+        for (let i = base; i < Math.min(base + REMAX_INDEX_BATCH, MAX_INDEX_LIMIT + 1); i++) {
+          indices.push(i);
+        }
+
+        const results = await probeIndexSlots(agency, id, indices, activePreset, token);
         if (token !== scanToken) return false;
 
-        if (hit) {
-          consecutiveMisses = 0;
-          const seq = String(i).padStart(2, "0");
-          addFoundPhoto(i, hit.url, `#${seq} (${hit.code})`);
-          statusText.textContent = `Scanning RE/MAX ${agency} / #${id}... found ${photos.length} photos (index ${seq})`;
-        } else {
-          // One index where NO room code produced an image.
-          consecutiveMisses++;
-        }
+        results.forEach((hit, k) => {
+          const i = indices[k];
+          if (hit) {
+            consecutiveMisses = 0;
+            const seq = String(i).padStart(2, "0");
+            addFoundPhoto(i, hit.url, `#${seq} (${hit.code})`);
+          } else {
+            // One index where NO room code produced an image.
+            consecutiveMisses++;
+          }
+        });
+        statusText.textContent = `Scanning RE/MAX ${agency} / #${id}... found ${photos.length} photos`;
       }
 
       return photos.length > 0;
