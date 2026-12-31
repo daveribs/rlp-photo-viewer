@@ -426,6 +426,7 @@
           <button id="toggleViewBtn" disabled>Grid View</button>
           <button id="downloadAllBtn" disabled>Download All (ZIP)</button>
           <button id="copyCurlBtn" disabled title="Copies a bash curl script to download all photos locally">Copy curl Script</button>
+          <button id="shareBtn" disabled title="Copy a shareable link to this listing">Share</button>
         </div>
       </div>
 
@@ -508,6 +509,7 @@
     const copyCurlBtn = document.getElementById("copyCurlBtn");
     const downloadOneBtn = document.getElementById("downloadOneBtn");
     const openTabBtn = document.getElementById("openTabBtn");
+    const shareBtn = document.getElementById("shareBtn");
     const toastEl = document.getElementById("toast");
 
     let toastTimer = null;
@@ -839,6 +841,20 @@
       toggleViewBtn.disabled = true;
       downloadAllBtn.disabled = true;
       copyCurlBtn.disabled = true;
+      shareBtn.disabled = true;
+    }
+
+    // Keep the address bar in sync with the current listing so it can be shared
+    function updateShareUrl() {
+      if (!currentId || currentId === "listing") return;
+      const u = new URL(window.location.href);
+      u.searchParams.set("q", currentId);
+      u.searchParams.set("source", currentSource || "auto");
+      u.searchParams.set("size", sizeSelect.value);
+      const ag = agencyInput.value.trim();
+      if (ag) u.searchParams.set("agency", ag);
+      else u.searchParams.delete("agency");
+      window.history.replaceState(null, "", u.toString());
     }
 
     function addFoundPhoto(index, url, label) {
@@ -1083,6 +1099,44 @@
         toggleViewBtn.disabled = false;
         downloadAllBtn.disabled = false;
         copyCurlBtn.disabled = false;
+        shareBtn.disabled = false;
+        updateShareUrl();
+      }
+    }
+
+    // Build a shareable URL that restores the current listing state
+    function buildShareUrl() {
+      const u = new URL(window.location.origin + window.location.pathname);
+      u.searchParams.set("q", currentId);
+      u.searchParams.set("source", currentSource === "remax" ? "remax" : "rlp");
+      u.searchParams.set("size", sizeSelect.value);
+      const ag = agencyInput.value.trim();
+      if (ag) u.searchParams.set("agency", ag);
+      return u.toString();
+    }
+
+    async function shareListing() {
+      const url = buildShareUrl();
+      const shareData = {
+        title: "House Photo Finder",
+        text: `View listing photos for #${currentId}`,
+        url,
+      };
+
+      // Prefer the native share sheet when available
+      if (navigator.share) {
+        try {
+          await navigator.share(shareData);
+          return;
+        } catch {}
+      }
+
+      // Fallback: copy to clipboard
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("Shareable link copied to clipboard.");
+      } catch {
+        prompt("Copy this shareable link:", url);
       }
     }
 
@@ -1265,6 +1319,7 @@
 
     downloadAllBtn.addEventListener("click", downloadAllZip);
     copyCurlBtn.addEventListener("click", copyCurlScript);
+    shareBtn.addEventListener("click", shareListing);
 
     document.addEventListener("keydown", (e) => {
       if (!photos.length || isGridView || document.activeElement === listingInput || document.activeElement === agencyInput) return;
@@ -1276,9 +1331,13 @@
     const initialQ = params.get("q") || params.get("url") || params.get("id");
     const initialSource = params.get("source") || "auto";
     const initialAgency = params.get("agency");
+    const initialSize = params.get("size");
     if (initialAgency) agencyInput.value = initialAgency;
     if (initialSource && ["auto", "rlp", "remax", "address"].includes(initialSource)) {
       sourceSelect.value = initialSource;
+    }
+    if (initialSize && ["large", "medium"].includes(initialSize)) {
+      sizeSelect.value = initialSize;
     }
     if (initialQ) {
       listingInput.value = initialQ;
