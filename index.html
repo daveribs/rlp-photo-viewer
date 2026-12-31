@@ -458,17 +458,23 @@
   <div id="toast" class="toast"></div>
 
   <script>
-    const RLP_MAX_INDEX = 80;
-    const REMAX_MAX_INDEX = 100;
+    // Stop only after this many consecutive indices return nothing for ANY room code
     const MAX_CONSECUTIVE_MISSES = 50;
+    // Safety guard so a dead CDN (every request failing) can't spin forever
+    const MAX_INDEX_LIMIT = 9999;
     const REMAX_STUB_URL = "https://media.remax-quebec.com/cacheMedia/nophoto/inscription/0X0.jpg";
 
     const REMAX_ROOM_CODES = [
-      "pri", "fac", "far", "aer", "ext", "cou", "pis", "bal", "gar", "sta", "vue", "vde",
-      "hal", "sal", "sam", "cui", "sdb", "s-e", "cac", "ccp", "sfm", "bur", "ran", "esc",
-      "mez", "div", "tse",
-      "sfa", "sde", "ssl", "sol", "ter", "pat", "lav", "s-l", "ent", "cor", "bou", "jar",
-      "lac", "aut", "pla", "cin", "gym", "ver", "ate", "cab", "foy", "eau", "sdl", "sbp", "bar", "vea", "din", "s-e", "spa"
+      // 3-letter codes (union of codes seen in live listings)
+      "aco", "aer", "asc", "ate", "aut", "bal", "bar", "bib", "boi", "bou", "bur", "cab",
+      "cac", "cav", "ccp", "cin", "com", "cor", "cou", "cui", "din", "div", "ent", "eau",
+      "eco", "ecu", "era", "esc", "eta", "exe", "ext", "fac", "far", "foy", "gar", "grc",
+      "gym", "hal", "int", "jar", "lac", "lav", "log", "mar", "mez", "mod", "pat", "pla",
+      "pis", "pri", "prx", "ran", "rec", "rem", "res", "rue", "sal", "sam", "sbp", "scf",
+      "scm", "sdb", "sdc", "sdj", "sde", "sdl", "sec", "ser", "sfm", "sfa", "sig", "sol",
+      "spa", "sta", "tbo", "ter", "tse", "vde", "vea", "ver", "vpl", "vue",
+      // Hyphenated codes
+      "s-e", "s-l", "s-s"
     ];
 
     let currentId = "";
@@ -803,6 +809,19 @@
       return `https://media.remax-quebec.com/img/${preset}/${agency}/m${id}-${room}${seq}-01.jpg`;
     }
 
+    // Probes every known room code for one photo index.
+    // Returns the first hit { code, url }, or null if no code produced an image.
+    async function probeIndexSlot(agency, id, index, preset, token) {
+      const results = await Promise.all(
+        REMAX_ROOM_CODES.map(async (code) => {
+          const url = buildRemaxUrl(agency, id, code, index, preset);
+          return (await probeRemaxImage(url)) ? { code, url } : null;
+        })
+      );
+      if (token !== scanToken) return undefined;
+      return results.find(Boolean) || null;
+    }
+
     function resetViewerUI() {
       photos = [];
       currentIndex = 0;
@@ -840,8 +859,10 @@
       statusText.textContent = `Scanning Royal LePage listing ${id}...`;
       let consecutiveMisses = 0;
 
-      for (let i = 0; i <= RLP_MAX_INDEX; i++) {
+      for (let i = 0; i <= MAX_INDEX_LIMIT; i++) {
         if (token !== scanToken) return false;
+        if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
+
         const url = buildRlpUrl(id, i, sizeMode);
         const ok = await probeImage(url);
         if (token !== scanToken) return false;
@@ -851,8 +872,8 @@
           addFoundPhoto(i, url, `#${i}`);
           statusText.textContent = `Scanning Royal LePage ${id}... found ${photos.length} photo${photos.length === 1 ? "" : "s"}`;
         } else {
+          // One index where no image was found; keep going until MAX_CONSECUTIVE_MISSES
           consecutiveMisses++;
-          if (i > 0 && consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
         }
       }
       return photos.length > 0;
@@ -949,26 +970,21 @@
       statusText.textContent = `Matched RE/MAX agency ${agency} (${activePreset}). Scanning rooms...`;
 
       let consecutiveMisses = 0;
-      for (let i = 2; i <= REMAX_MAX_INDEX; i++) {
+      for (let i = 2; i <= MAX_INDEX_LIMIT; i++) {
+        if (token !== scanToken) return false;
+        if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
+
+        const hit = await probeIndexSlot(agency, id, i, activePreset, token);
         if (token !== scanToken) return false;
 
-        const results = await Promise.all(
-          REMAX_ROOM_CODES.map(async (code) => {
-            const url = buildRemaxUrl(agency, id, code, i, activePreset);
-            return (await probeRemaxImage(url)) ? { code, url } : null;
-          })
-        );
-        if (token !== scanToken) return false;
-
-        const hit = results.find(Boolean);
         if (hit) {
           consecutiveMisses = 0;
           const seq = String(i).padStart(2, "0");
           addFoundPhoto(i, hit.url, `#${seq} (${hit.code})`);
           statusText.textContent = `Scanning RE/MAX ${agency} / #${id}... found ${photos.length} photos (index ${seq})`;
         } else {
+          // One index where NO room code produced an image.
           consecutiveMisses++;
-          if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) break;
         }
       }
 
