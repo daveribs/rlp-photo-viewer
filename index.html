@@ -461,6 +461,7 @@
     const RLP_MAX_INDEX = 80;
     const REMAX_MAX_INDEX = 55;
     const MAX_CONSECUTIVE_MISSES = 3;
+    const REMAX_STUB_URL = "https://media.remax-quebec.com/cacheMedia/nophoto/inscription/0X0.jpg";
 
     const REMAX_ROOM_CODES = [
       "pri", "fac", "far", "aer", "ext", "cou", "pis", "bal", "gar", "sta", "vue", "vde",
@@ -476,6 +477,7 @@
     let currentIndex = 0;
     let isGridView = false;
     let scanToken = 0;
+    let remaxStubInfo = null;
 
     const form = document.getElementById("loadForm");
     const listingInput = document.getElementById("listingInput");
@@ -519,6 +521,58 @@
       });
     }
 
+    function loadImageDims(url) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve(null);
+        img.src = url;
+      });
+    }
+
+    async function getRemaxStubInfo() {
+      if (remaxStubInfo) return remaxStubInfo;
+      const info = { w: 0, h: 0, contentLength: null };
+      try {
+        const res = await fetch(REMAX_STUB_URL, { method: "HEAD", mode: "cors" });
+        if (res.ok) info.contentLength = res.headers.get("content-length");
+      } catch {}
+      const dims = await loadImageDims(REMAX_STUB_URL);
+      if (dims) {
+        info.w = dims.w;
+        info.h = dims.h;
+      }
+      remaxStubInfo = info;
+      return info;
+    }
+
+    function isRemaxStubUrl(url) {
+      if (!url) return false;
+      const lower = url.toLowerCase();
+      return lower.includes("/nophoto/") || lower.endsWith("/0x0.jpg");
+    }
+
+    async function probeRemaxImage(url) {
+      if (isRemaxStubUrl(url)) return false;
+      const stub = await getRemaxStubInfo();
+
+      // 1. Check final URL and headers via HEAD (catches 302 redirect to /nophoto/.../0X0.jpg)
+      try {
+        const res = await fetch(url, { method: "HEAD", mode: "cors", redirect: "follow" });
+        if (!res.ok) return false;
+        if (isRemaxStubUrl(res.url)) return false;
+        const len = res.headers.get("content-length");
+        if (stub.contentLength && len && len === stub.contentLength) return false;
+        return true;
+      } catch {
+        // 2. CORS blocked HEAD: fall back to Image() dimensions vs stub dimensions
+        const dims = await loadImageDims(url);
+        if (!dims || dims.w === 0 || dims.h === 0) return false;
+        if (stub.w > 0 && stub.h > 0 && dims.w === stub.w && dims.h === stub.h) return false;
+        return true;
+      }
+    }
+
     function titleCase(str) {
       return str
         .split(/\s+/)
@@ -530,18 +584,14 @@
     function extractAddressFromInput(raw) {
       const trimmed = raw.trim();
       if (!trimmed) return null;
-
-      // Pure numeric ID -> no address
       if (/^\d{7,8}$/.test(trimmed)) return null;
 
-      // URL parsing
       if (/^https?:\/\//i.test(trimmed)) {
         try {
           const u = new URL(trimmed);
           const host = u.hostname.toLowerCase();
           const parts = u.pathname.split("/").filter(Boolean);
 
-          // Royal LePage: /fr/property/quebec/gatineau-gatineau/22-rue-claude/29184601/mls25735620/
           if (host.includes("royallepage.ca")) {
             const propIdx = parts.indexOf("property");
             if (propIdx !== -1 && parts.length >= propIdx + 4) {
@@ -551,7 +601,6 @@
             }
           }
 
-          // RE/MAX Quebec: /fr/proprietes/maison-a-vendre-outaouais/1-rue-claude-gatineau-gatineau-mont-luc-28385023
           if (host.includes("remax-quebec.com")) {
             const slug = parts[parts.length - 1] === "payload.js" ? parts[parts.length - 2] : parts[parts.length - 1];
             if (slug) {
@@ -560,7 +609,6 @@
             }
           }
 
-          // RE/MAX Direct / Vision: /fr/nos-proprietes/gatineau-gatineau/135-rue-de-morency/9782504
           if (host.includes("remax-direct.com") || host.includes("remaxvision.ca")) {
             const idx = parts.findIndex((p) => p.includes("proprietes"));
             if (idx !== -1 && parts.length >= idx + 3) {
@@ -570,7 +618,6 @@
             }
           }
 
-          // Generic fallback: look for a path segment starting with a street number
           const streetSeg = parts.find((p) => /^\d+[a-z]?-[a-z]/i.test(p));
           if (streetSeg) {
             return titleCase(streetSeg.replace(/-\d{6,}$/, "").replace(/-/g, " "));
@@ -581,7 +628,6 @@
         }
       }
 
-      // Raw text address
       return trimmed;
     }
 
@@ -834,14 +880,17 @@
       let preset = sizeMode === "large" ? "www_full" : "www_medium";
       if (preset === "www_full") {
         const testUrl = `https://media.remax-quebec.com/img/www_full/${list[0].url}`;
-        const ok = await probeImage(testUrl);
+        const ok = await probeRemaxImage(testUrl);
         if (!ok) preset = "www_medium";
       }
 
       for (let i = 0; i < list.length; i++) {
+        if (token !== scanToken) return false;
         const item = list[i];
-        if (!item || !item.url) continue;
+        if (!item || !item.url || isRemaxStubUrl(item.url)) continue;
         const url = `https://media.remax-quebec.com/img/${preset}/${item.url}`;
+        const ok = await probeRemaxImage(url);
+        if (!ok || token !== scanToken) continue;
         const name = (item.name && (item.name.fr || item.name.en)) || `#${item.seq || i + 1}`;
         addFoundPhoto(item.seq || i + 1, url, name);
       }
@@ -856,7 +905,7 @@
         const results = await Promise.all(
           probeCodes.map(async (code) => {
             const url = buildRemaxUrl(agency, id, code, 1, preset);
-            return (await probeImage(url)) ? { agency, code, url } : null;
+            return (await probeRemaxImage(url)) ? { agency, code, url } : null;
           })
         );
         const hit = results.find(Boolean);
@@ -906,7 +955,7 @@
         const results = await Promise.all(
           REMAX_ROOM_CODES.map(async (code) => {
             const url = buildRemaxUrl(agency, id, code, i, activePreset);
-            return (await probeImage(url)) ? { code, url } : null;
+            return (await probeRemaxImage(url)) ? { code, url } : null;
           })
         );
         if (token !== scanToken) return false;
